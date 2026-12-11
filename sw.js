@@ -1,5 +1,5 @@
 // Funciona sin conexión: sirve desde caché y actualiza en segundo plano (los cambios se ven en la siguiente apertura)
-const CACHE = 'entreno-v1';
+const CACHE = 'entreno-v2';
 const FILES = ['./', 'index.html', 'app.js', 'logic.js', 'data.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', (e) => {

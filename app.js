@@ -5,7 +5,23 @@ import { restSeconds, isTimed, suggestion, bestPerDay, sessionsPerDay,
 // ---------- datos (solo en este móvil) ----------
 const KEY = 'gym.sets.v1';
 let sets = (() => { try { return JSON.parse(localStorage.getItem(KEY)) || []; } catch { return []; } })();
-const save = () => localStorage.setItem(KEY, JSON.stringify(sets));
+const LIMIT = 5e6; // caracteres aprox. que Chrome permite por web en localStorage
+const SAVE_FAIL = 'No se ha podido guardar: el almacenamiento del navegador está lleno o bloqueado.\n\n' +
+  'Ve a Datos → Guardar copia y avísame para ampliar la app. Lo último que apuntaste NO se ha guardado.';
+// Guarda y devuelve false si el navegador no lo permite (lleno, modo privado…), para no perder datos sin avisar
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify(sets)); return true; } catch { return false; }
+}
+// Cambia los datos y los guarda; si no se puede guardar, deshace el cambio y avisa
+function commit(next) {
+  const prev = sets;
+  sets = next;
+  if (save()) return true;
+  sets = prev;
+  alert(SAVE_FAIL);
+  return false;
+}
+const usedPct = () => Math.round(((localStorage.getItem(KEY) || '').length / LIMIT) * 100);
 navigator.storage?.persist?.(); // pide al navegador que no borre los datos si falta espacio
 
 const isoToday = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
@@ -32,7 +48,9 @@ function viewHoy() {
   }
   const ses = SESIONES[st.sel];
   const cards = ses.ejercicios.map((ex, i) => card(ses, ex, i)).join('');
-  return `<div class="chips">${chips}</div>
+  const pct = usedPct();
+  const aviso = pct >= 80 ? `<div class="sug warn">⚠️ Almacenamiento al ${pct}%: ve a Datos, guarda una copia y avísame.</div>` : '';
+  return `${aviso}<div class="chips">${chips}</div>
     <h2>${esc(ses.nombre)}</h2><div class="muted">${esc(ses.dur)} · ${fmtDate(st.date)}</div>${cards}`;
 }
 
@@ -82,16 +100,15 @@ function addSet(i) {
   if (isTimed(ex)) {
     const min = num($('#f-min').value);
     if (min == null || min <= 0 || min > 600) return alert('Pon los minutos (1-600).');
-    sets.push({ ...base, kg: null, reps: null, rir: null, min, note: '' });
+    if (!commit([...sets, { ...base, kg: null, reps: null, rir: null, min, note: '' }])) return;
   } else {
     const kg = num($('#f-kg').value), reps = num($('#f-reps').value), rir = num($('#f-rir').value);
     if (kg == null || kg < 0 || kg > 1000) return alert('Pon el peso en kg (0 si es sin peso o con goma).');
     if (reps == null || reps < 1 || reps > 200 || !Number.isInteger(reps)) return alert('Pon las repeticiones (número entero).');
     if (rir != null && (rir < 0 || rir > 10)) return alert('El RIR va de 0 a 10.');
-    sets.push({ ...base, kg, reps, rir, min: null, note: $('#f-note').value.trim() });
+    if (!commit([...sets, { ...base, kg, reps, rir, min: null, note: $('#f-note').value.trim() }])) return;
     startTimer(restSeconds(ex.desc), ex.n);
   }
-  save();
   render();
 }
 
@@ -152,7 +169,9 @@ function viewHist() {
 // ---------- pestaña Datos ----------
 function viewDatos() {
   const days = new Set(sets.map((s) => s.date)).size;
-  return `<p class="muted">Tienes <b>${sets.length}</b> registros de <b>${days}</b> días. Los datos se guardan <b>solo en este móvil</b>:
+  const pct = usedPct();
+  return `<div class="sug ${pct >= 80 ? 'warn' : ''}">Espacio usado: <b>${pct}%</b>${pct >= 80 ? ' — queda poco: guarda una copia y avísame para ampliarlo.' : ''}</div>
+    <p class="muted">Tienes <b>${sets.length}</b> registros de <b>${days}</b> días. Los datos se guardan <b>solo en este móvil</b>:
     haz una copia de seguridad de vez en cuando (y antes de cambiar de móvil o borrar datos del navegador).</p>
     <h2>Pasar al Excel</h2>
     <p class="muted">CSV con las mismas columnas que tus hojas Cargas y Sesiones: ábrelo y copia las filas.</p>
@@ -188,8 +207,7 @@ async function importar(file) {
     const data = JSON.parse(await file.text());
     if (!Array.isArray(data?.sets)) throw new Error('formato');
     const before = sets.length;
-    sets = mergeSets(sets, data.sets);
-    save();
+    if (!commit(mergeSets(sets, data.sets))) return;
     alert(`Copia restaurada: ${sets.length - before} registros nuevos.`);
     render();
   } catch {
@@ -213,7 +231,7 @@ main.onclick = (e) => {
   if (d.sel != null) { st.sel = Number(d.sel); st.open = null; }
   else if (d.toggle != null) st.open = st.open === Number(d.toggle) ? null : Number(d.toggle);
   else if (d.add != null) return addSet(Number(d.add));
-  else if (d.del != null) { if (!confirm('¿Borrar esta serie?')) return; sets = sets.filter((s) => s.id !== d.del); save(); }
+  else if (d.del != null) { if (!confirm('¿Borrar esta serie?') || !commit(sets.filter((s) => s.id !== d.del))) return; }
   else if (d.hist != null) st.histOpen = st.histOpen === d.hist ? null : d.hist;
   else if (d.exp != null) return exportar(d.exp);
   render();
